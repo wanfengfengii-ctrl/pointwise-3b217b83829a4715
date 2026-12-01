@@ -15,6 +15,19 @@ class Problem(Exception):
         self.code = code
 
 
+class Reply(Exception):
+    """A business outcome with a fully prescribed HTTP status and JSON body.
+
+    Unlike Problem, the body is the signed business original (for example a
+    202 pending view or a 409 insufficient receipt) rather than an error code.
+    """
+
+    def __init__(self, status, payload):
+        super().__init__(f'HTTP {status}')
+        self.status = status
+        self.payload = payload
+
+
 class Unavailable(Exception):
     pass
 
@@ -114,6 +127,8 @@ def json_server(routes, port):
             try:
                 operation = found(routes.get(self.path), 'unknown_route')
                 result = operation(self.read_json())
+            except Reply as reply:
+                self.send_json(reply.status, reply.payload)
             except Problem as error:
                 self.send_json(error.status, {'error': error.code})
             else:

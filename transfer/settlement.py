@@ -2,6 +2,7 @@ import json
 from dataclasses import dataclass
 
 from protocol import Problem, body_at, database, dump, found
+from reduction.store import assert_reduction_not_pending
 
 
 @dataclass(frozen=True)
@@ -60,9 +61,13 @@ def register_move(conn, class_id, transfer_no, source, target, amount):
     if previous is not None:
         if previous.transfer != transfer:
             raise Problem(409, 'transfer_conflict')
+        # Idempotent replay/continuation of an already registered adjustment
+        # stays available while a reduction is being verified.
         return previous
     if read_withdrawal_target(conn, class_id, transfer_no) is not None:
         raise Problem(409, 'operation_no_conflict')
+    # A genuinely new ordinary adjustment pauses while a reduction is pending.
+    assert_reduction_not_pending(conn, issue['issue_no'])
     if conn.execute('SELECT 1 FROM closures WHERE issue_no = ? AND body IS NOT NULL',
                     (issue['issue_no'],)).fetchone():
         raise Problem(409, 'class_sealed')

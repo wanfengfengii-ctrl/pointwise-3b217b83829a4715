@@ -10,6 +10,8 @@ from lesson.edition import freeze_edition, get_edition
 from lesson.revisions import read_revision, save_revision
 from lesson.sessions import create_session, get_session, initialize_lesson_store
 from protocol import Problem, Unavailable, database, decode, found, identity, json_server, request_json, route, stored
+from reduction.service import reduction_get, reduction_request
+from reduction.store import initialize_reduction_store
 from transfer.lookup import move_lookup
 from transfer.request import move
 from transfer.settlement import initialize_transfer_store
@@ -26,6 +28,7 @@ def initialize_console(path, *, sample=False):
         initialize_transfer_store(conn)
         initialize_intake_store(conn)
         initialize_close_store(conn)
+        initialize_reduction_store(conn)
         if sample:
             data = decode(SAMPLE.read_bytes())
             class_id = data['session']['class_id']
@@ -63,6 +66,23 @@ def serve_console(path, stations, port=0, *, sample=False):
 
     def station_call(station_id, endpoint, payload):
         return call_station(stations, station_id, endpoint, payload)
+
+    def station_probe(station_id, endpoint, payload):
+        """Like station_call but keeps 404 (definitively absent) apart from a
+        transport failure (temporarily unverifiable)."""
+        address = stations.get(station_id)
+        if address is None:
+            return 'down', None
+        try:
+            status, answer = request_json(address, endpoint, payload)
+        except Unavailable:
+            return 'down', None
+        if status == 404:
+            return 'missing', answer
+        if status != 200:
+            code = answer.get('error', 'station_error') if isinstance(answer, dict) else 'station_error'
+            raise Problem(status, code)
+        return 'ok', answer
 
     def read(getter, code):
         def lookup(conn, *args):
@@ -105,5 +125,9 @@ def serve_console(path, stations, port=0, *, sample=False):
         '/intake': route(stored(path, intake, write=True), 'issue_no', 'receipt'),
         '/seal': route(lambda *args: seal(path, end_records, *args), 'class_id', 'issue_no', 'close_no'),
         '/close': route(read(close_lookup, 'close_not_found'), 'close_no'),
+        '/reduction': route(lambda *args: reduction_request(path, station_probe, *args),
+                            'issue_no', 'reduction_no', 'units'),
+        '/reduction/get': route(lambda *args: reduction_get(path, station_probe, *args),
+                                'issue_no', 'reduction_no'),
     }
     return json_server(routes, port)

@@ -7,11 +7,13 @@ from station.end import end_station, get_end_record
 from station.history import list_receipts_in_order, receipt
 from station.listen import listen
 from station.load import get_loaded_issue, initialize_station_store, load
+from station.reduction import initialize_station_reduction_store, local_reduction, settle_reduction
 
 
 def serve_terminal(path, station_id, port=0):
     with database(path, write=True) as conn:
         initialize_station_store(conn, station_id)
+        initialize_station_reduction_store(conn)
 
     def bound(operation, *fields, write=False):
         def invoke(conn, requested_station, *args):
@@ -35,6 +37,13 @@ def serve_terminal(path, station_id, port=0):
         '/receipts': bound(lambda conn, cls: {'receipts': list_receipts_in_order(conn, cls, station_id)}, 'class_id'),
         '/end': bound(lambda conn, cls, no: end_station(conn, cls, station_id, no), 'class_id', 'issue_no', write=True),
         '/end/get': bound(lambda conn, cls: found(get_end_record(conn, cls), 'end_not_found'), 'class_id'),
+        '/reduction/local': bound(
+            lambda conn, issue_no, reduction_no: local_reduction(conn, station_id, issue_no, reduction_no),
+            'issue_no', 'reduction_no'),
+        '/reduction/settle': bound(
+            lambda conn, cls, issue_no, reduction_no, units, share, action:
+                settle_reduction(conn, station_id, cls, issue_no, reduction_no, units, share, action),
+            'class_id', 'issue_no', 'reduction_no', 'units', 'share', 'action', write=True),
         '/handoff/hold': handoff(hold_transfer_units),
         '/handoff/credit': handoff(apply_transfer_credit),
         '/handoff/close': handoff(close_transfer_credit),
